@@ -41,7 +41,9 @@ kiosco-app/
 - **TypeScript estricto:** `strict: true`, cero uso de `any` en `api`, `web` y `shared`; validación de entrada con `Zod` / `class-validator` y tipos compartidos desde `@kiosco/shared`.
 - **Aislamiento Multi-Tenant:** todas las tablas operativas incluyen `tenant_id` indexado como primer componente de índices compuestos `(tenant_id, ...)`. Un `TenantGuard` + interceptor inyectan el contexto de tenant autenticado, y en transacciones críticas se refuerza con filtrado obligatorio.
 - **Integridad de stock y caja:** todo descuento de stock (`UPDATE products SET stock = stock - qty`), consumo de lotes FEFO y registro de movimientos de caja ocurre dentro de transacciones ACID de PostgreSQL (`db.transaction`).
-- **Angular 22+ Moderno:** `provideExperimentalZonelessChangeDetection()`, estado reactivo con `signal()` / `computed()` / `linkedSignal()`, control flow nativo (`@if`, `@for`, `@switch`), inputs/outputs por señal y caché de catálogo en IndexedDB para búsquedas instantáneas en mostrador.
+- **Angular 22+ Moderno:** SSR obligatorio desde el inicio (`@angular/ssr`, `provideClientHydration()`, `outputMode: "server"`), PWA (`@angular/pwa`) y Tailwind CSS. El modo **zoneless es el comportamiento por defecto desde v21+**: no se usa `provideExperimentalZonelessChangeDetection()` ni `provideZonelessChangeDetection()` ni `provideZoneChangeDetection()`, y no se incluye `zone.js`. Estado reactivo con `signal()` / `computed()` / `linkedSignal()`, `httpResource()` para lecturas HTTP, control flow nativo (`@if`, `@for`, `@switch`), inputs/outputs por señal, standalone y `OnPush` implícitos, APIs de navegador aisladas con `isPlatformBrowser`/`afterNextRender`, y caché de catálogo en IndexedDB para búsquedas instantáneas en mostrador.
+- **Versiones:** Node.js en su última línea LTS (fijada con `.nvmrc`/`engines`; fallback a la LTS anterior solo ante incompatibilidad comprobada) y resto de dependencias en última versión estable/LTS compatible.
+- **Testing:** Vitest como runner único en `api`, `shared` y `web`.
 - **Documentación oficial:** antes de implementar integraciones críticas (Angular 22, Drizzle, Mercado Pago v2 SDK, `web-push`, generación PDF/Canvas), consultar la documentación vigente mediante `context7`.
 
 ---
@@ -56,7 +58,7 @@ kiosco-app/
 - `audit_logs`: `id`, `tenant_id`, `user_id`, `action`, `entity_type`, `entity_id`, `metadata_json`, `created_at`.
 
 ### Catálogo, Inventario y Vencimientos
-- `master_ean_catalog` *(global compartido)*: `barcode` (PK), `name`, `brand`, `category_name`, `source`, `verified`, `updated_at`.
+- `master_ean_catalog` *(global compartido, creado en Fase 0)*: `barcode` (PK), `name`, `brand`, `category_name`, `description`, `unit_of_measure` (`UNIT | KG | L | ML | G`), `net_content`, `default_shelf_life_days`, `default_tax_rate`, `is_variable_service`, `image_url`, `source`, `verified`, `updated_at`.
 - `categories`: `id`, `tenant_id`, `name`, `color`, `sort_order`.
 - `products`: `id`, `tenant_id`, `barcode`, `sku`, `name`, `category_id`, `item_type` (`STANDARD | PACK | VARIABLE_SERVICE`), `base_product_id` *(nullable para packs)*, `pack_quantity`, `cost_price`, `sale_price`, `stock_qty`, `min_stock_qty`, `allow_decimal_qty`, `is_quick_button`, `last_sold_at`, `is_active`.
 - `product_batches`: `id`, `tenant_id`, `product_id`, `batch_code`, `initial_qty`, `remaining_qty`, `expires_at`, `created_at`. *(Índice en `(tenant_id, expires_at)` para barrido eficiente de vencimientos).*
@@ -101,14 +103,15 @@ kiosco-app/
 
 ## 4. Fases Verticales de Ejecución
 
-### Fase 0 — Bootstrap del Monorepo e Infraestructura Base
-- **Objetivo:** dejar el workspace listo, tipado estricto y levantando en local con un solo comando.
+### Fase 0 — Bootstrap del Monorepo, Infraestructura Base y Seed del Catálogo Maestro
+- **Objetivo:** dejar el workspace listo, tipado estricto y levantando en local con un solo comando, con SSR operativo y catálogo maestro realista cargado.
 - **Entregables:**
-  - Inicialización Git + `pnpm-workspace.yaml` + `tsconfig.base.json` (`strict: true`, sin `any`).
-  - Esqueleto `apps/api` (NestJS), `apps/web` (Angular 22+ Zoneless + Tailwind + `@angular/pwa`) y `packages/shared`.
+  - Inicialización Git + `pnpm-workspace.yaml` + `tsconfig.base.json` (`strict: true`, sin `any`), `.nvmrc`/`engines` con Node LTS y `packageManager` fijado.
+  - Esqueleto `apps/api` (NestJS + Drizzle + Redis), `apps/web` (Angular 22+ con SSR obligatorio, zoneless por defecto, hidratación, Tailwind + `@angular/pwa`) y `packages/shared`.
   - `docker-compose.yml` con PostgreSQL 16, Redis 7 y perfiles `dev` / `prod` (incluyendo plantilla para despliegue Cloud y despliegue Local + túnel).
-  - Scripts de test (`vitest` / `jest`) y linter/typecheck en verde.
-- **Verificación:** `pnpm build`, `pnpm typecheck` y `GET /api/health` devolviendo estado OK de Postgres y Redis.
+  - Scripts de test con Vitest, linter y typecheck en verde.
+  - `master_ean_catalog` + migración Drizzle + seed enriquecido (~200–300 productos realistas de kiosco argentino con vida útil, unidad, contenido neto y alícuota) con runner idempotente `pnpm db:seed` / `pnpm db:seed:reset`, fixtures preparados para las fases siguientes y test de idempotencia.
+- **Verificación:** `pnpm build` (incluido build server de Angular SSR), `pnpm typecheck`, `pnpm lint`, `pnpm test`, `GET /api/health` devolviendo estado OK de Postgres y Redis, render SSR en desarrollo/producción y `pnpm db:seed` idempotente.
 
 ### Fase 1 — Core Multi-Tenant, Auth, Roles, PIN Rápido y Branding
 - **Objetivo:** aislamiento multi-tenant probado, login completo, cambio ágil por PIN y personalización visual sin tocar código.
@@ -129,6 +132,7 @@ kiosco-app/
   - Gestión de `product_batches` (fechas de vencimiento), `inventory_movements`, `allowNegativeStock` y reglas de umbral mínimo.
   - Generación automática de `replenishment_items` al caer debajo del mínimo/negativo, con UI para editar cantidades manualmente, marcar productos como *"No reponer"* (`SKIPPED`) y exportar lista para compras.
 - **Verificación:** tests de conversión pack→unidad, importación CSV, remarcación masiva, consumo FEFO de lotes y generación/edición manual de lista de reposición.
+- **Seed:** amplía el seed con productos de ambos tenants derivados del catálogo maestro, categorías, stock variado (bajo mínimo, cero, negativo), packs, servicios de monto variable, botones rápidos y `product_batches` con fechas relativas a `SEED_REFERENCE_DATE` (por vencer, lejanos, vencidos y consumidos).
 
 ### Fase 3 — POS Mobile-First + Desktop, Cajas y Turnos
 - **Objetivo:** circuito completo de venta rápida en mostrador (efectivo/externos) y control de caja por turno.
@@ -170,4 +174,4 @@ kiosco-app/
 
 ## 5. Siguiente Paso Inmediato
 
-Al aprobar este plan, ejecutaremos la **Fase 0** (bootstrap del monorepo `pnpm`, NestJS, Angular 22+, Drizzle/PostgreSQL, Redis y Docker Compose) consultando `context7` para fijar las versiones actuales exactas de los frameworks antes de instalar dependencias.
+Al aprobar este plan, ejecutaremos la **Fase 0** (bootstrap del monorepo `pnpm`, NestJS, Angular 22+ con SSR, Drizzle/PostgreSQL, Redis, Docker Compose y seed del catálogo maestro EAN) consultando `context7` para fijar las versiones actuales exactas de los frameworks antes de instalar dependencias. Ver [especificación funcional y no funcional](../docs/functional-and-nonfunctional-spec.md).
