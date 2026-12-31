@@ -31,6 +31,7 @@ Activables por comercio mediante `tenant_modules`: facturación electrónica ARC
 ## Documentación
 
 - [CONTEXT.md](CONTEXT.md) — contexto de producto, alcance cerrado de la `v1.0` y límites comerciales.
+- [Especificación funcional y no funcional](docs/functional-and-nonfunctional-spec.md) — consolidación del alcance funcional, requisitos no funcionales, decisiones técnicas (Angular 22+ SSR/zoneless, Vitest, Node LTS) y estrategia del seed evolutivo.
 - [ROADMAP.md](ROADMAP.md) — evolución prevista (`v1.x` → `v3.0`) y módulos futuros.
 - [Plan técnico de implementación v1.0](.agents/plans/kiosco-v1-implementation-plan.md) — arquitectura del monorepo, esquema de datos y fases verticales.
 - [AGENTS.md](AGENTS.md) — reglas de flujo de trabajo Git del repositorio.
